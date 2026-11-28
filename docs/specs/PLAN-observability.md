@@ -9,6 +9,7 @@ Status: **approved** (2026-11-24). The decisions are in §9.
 | Did the deploy timer run? What did each run do? | Silent on a no-op run; one Telegram line on a deploy or a failure; journald, which rotates |
 | Which slot serves, which started, which was stopped, how long the health check took | Scattered `notify` lines, no record per run |
 | Is the API up, from outside? | Nobody checks; a user finds out |
+| Can the API reach the database? | Checked at startup and by the deploy; after that, a user finds out |
 | Request rate, latency, 5xx | Nothing |
 | Errors in the API | `console.error`, lost when a container is recreated |
 | Errors in the browser | `AppErrorBoundary` calls `console.error`; nothing reaches us |
@@ -44,7 +45,8 @@ plans only); an **external dashboard**.
    on what neither can see (the host or the timer dead, the API unreachable
    from outside, error rates).
 7. **Nothing polls the database to observe it** (#351): liveness is
-   `/health/live`.
+   `/health/live`. One exception, decided (D3): `/health` twice a day from
+   outside (Phase 0b).
 
 ## 3. Architecture
 
@@ -78,10 +80,9 @@ effort.
 - **Synthetic checks** (HTTP): `health-live`,
   `https://api.cliniplus.com.ar/health/live`, every 5 min from 2 locations
   (~18k executions/month); `web`, `https://fichita.netlify.app`, every 15 min
-  from Ohio and São Paulo. **No periodic check of `/health`**: Grafana's
-  longest interval is 1 h, which would wake Neon 24 times a day. A broken
-  database credential is caught by the deploy's own `/health` check and by the
-  first real request.
+  from Ohio and São Paulo. **No Grafana check of `/health`**: Grafana's
+  longest interval is 1 h, which would wake Neon 24 times a day. The database
+  is checked by Phase 0b instead.
 - **Telegram contact point** (`Telegram`), a bot of its own (not the
   sysadmin-alert bot or `vps-notify`'s), so a leaked token only lets someone
   send ops noise. The default notification policy delivers to it; a test
@@ -95,6 +96,37 @@ Done when: stopping the serving slot by hand produces a Telegram message within
 
 **Done on 2026-11-24**: `api-blue` stopped by hand; the firing alert (3 of
 3 executions failed) and the resolved one both reached Telegram.
+
+### Phase 0b — The database stops answering
+
+The API checks the database at startup and the deploy checks `/health`; if
+the connection breaks afterwards (a rotated credential, Neon down, the pooler
+refusing), every request answers `500` and nobody is told. Two pieces, one
+for each case:
+
+- **With traffic — a sysadmin alert from the API.** A new alert kind,
+  `DATABASE_UNREACHABLE`, raised by `errorHandler` when the error is a
+  connection failure: `PrismaClientInitializationError`, or a Prisma `code`
+  of `P1001` (cannot reach), `P1002` (timed out) or `P1017` (connection
+  closed). At most once an hour per process (an in-memory timestamp); the
+  request still gets its `500`. `sysadminAlerts.raise` already sends the
+  message when it cannot record the alert in the database. The new enum value
+  on `sysadmin_alerts` is a migration plus `tests/auditTables.ts` and
+  `audit-guards.sql`. A test forces a `P1001` and checks one alert for two
+  failing requests.
+- **Without traffic — `/health` every 12 h from GitHub Actions** (D3). A
+  scheduled workflow in the private backups repository (`cron: '0 9,21 * * *'`,
+  06:00 and 18:00 in Argentina): `curl` to `https://api.cliniplus.com.ar/health`,
+  one retry after 60 s (a Neon cold start), and on failure a Telegram message
+  through the ops bot (Phase 0's, whose token is the only new secret there)
+  besides GitHub's own failure email. Private, because a public repository's
+  logs are public and its scheduled workflows stop after 60 days without
+  commits. GitHub may start a scheduled run some minutes late; at 12 h that
+  does not matter.
+
+Done when: pointing a test API at a wrong database password produces one
+Telegram alert for repeated requests, and a manual run of the workflow
+against a stopped endpoint produces its message.
 
 ### Phase 1 — Host: journald, Fluent Bit, deploy records
 
@@ -130,8 +162,8 @@ entries silently. The host package matches the host.
   thing to stop during a deploy (`deploy.sh` can `systemctl stop fluent-bit`
   around the switch and start it after — its `DB` file resumes).
 
-**`deploy.sh`** — this phase starts after `feat/ops-blue-green` is merged
-(it rewrites the same script) and after #351 (the healthcheck):
+**`deploy.sh`** (the blue/green rewrite, #350, and the healthcheck, #351, it
+had to wait for were merged on 2026-11-24):
 - `log_event` writes one JSON line per step to stderr (journald):
   `{"event":"deploy.step","run":"<id>","step":"migrate","result":"ok","ms":…}`.
 - **One summary line per run, no-ops included**, written from an `EXIT` trap
@@ -277,8 +309,10 @@ Long-term, so it lives in Postgres and Grafana reads it:
 - Logs: ~300 deploy lines/day, ~1.5k container-stats lines/day, request lines
   at current traffic in the low thousands: far under 50 GB/month.
 - Metrics: a few hundred node series; no app metrics (they come from logs).
-- Synthetic: ~17k + ~3k + ~120 executions/month of 100k.
-- Neon: four `/health` wake-ups a day plus dashboard views.
+- Synthetic: ~17k (`health-live`) + ~5.8k (`web`) executions/month of 100k.
+- GitHub Actions: ~60 runs/month of a few seconds, in the private repository's
+  free minutes.
+- Neon: two `/health` wake-ups a day plus dashboard views.
 
 ## 8. Risks
 
@@ -298,8 +332,10 @@ Taken with Nath on 2026-11-24:
 - **D1 — Browser errors: own endpoint** (Phase 3), not Sentry: Sentry's
   browser SDK would see the clinical screens, needs a CSP change and is a
   second vendor.
-- **D3 — Synthetic `/health` every 6 h**: four Neon wake-ups a day buy
-  noticing a broken database credential with no traffic.
+- **D3 — `/health` every 12 h, from GitHub Actions** (changed 2026-11-28;
+  first 6 h from Grafana, whose longest interval is 1 h): two Neon wake-ups a
+  day buy noticing a broken database with no traffic. With traffic, the API's
+  `DATABASE_UNREACHABLE` alert tells first (Phase 0b).
 - **D4 — Product usage per clinic only**: per-user counts would be a
   productivity report on each therapist.
 - **D6 — Neon consumption from the console only**: no Neon API key on the
@@ -322,10 +358,10 @@ A pass over the first draft against the code changed:
 
 - Fluent Bit moved from a container to a host package: the container's
   libsystemd may not read the host's journal format (D2 flipped).
-- `deploy.sh`'s summary line comes from an `EXIT` trap: it has four
+- `deploy.sh`'s summary line comes from an `EXIT` trap: it has several
   `exit 0` paths, and a missing line would make the heartbeat alert lie.
-- Phase 1 waits for `feat/ops-blue-green` and #351, which rewrite the same
-  files.
+- Phase 1 waited for `feat/ops-blue-green` (#350) and #351, which rewrite
+  the same files; both merged on 2026-11-24.
 - The request's route is recorded when the handler matches, not on `finish`:
   Express restores `req.baseUrl` on the way out of a router.
 - Errors are grouped by name and top frame, not by a hash of their message.
