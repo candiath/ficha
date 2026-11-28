@@ -101,19 +101,19 @@ Done when: stopping the serving slot by hand produces a Telegram message within
 
 The API checks the database at startup and the deploy checks `/health`; if
 the connection breaks afterwards (a rotated credential, Neon down, the pooler
-refusing), every request answers `500` and nobody is told. Two pieces, one
+refusing), every request answers `503` and nobody is told. Two pieces, one
 for each case:
 
 - **With traffic — a sysadmin alert from the API.** A new alert kind,
-  `DATABASE_UNREACHABLE`, raised by `errorHandler` when the error is a
-  connection failure: `PrismaClientInitializationError`, or a Prisma `code`
-  of `P1001` (cannot reach), `P1002` (timed out) or `P1017` (connection
-  closed). At most once an hour per process (an in-memory timestamp); the
-  request still gets its `500`. `sysadminAlerts.raise` already sends the
+  `DATABASE_UNREACHABLE`, raised by `errorHandler` on the errors it already
+  answers `503` for: `PrismaClientInitializationError`, or a Prisma `code`
+  of `P1000` (authentication failed), `P1001` (cannot reach), `P1002` /
+  `P1008` (timed out) or `P1017` (connection closed). At most once an hour
+  per process (an in-memory timestamp, `lib/databaseUnreachableAlert.ts`). `sysadminAlerts.raise` already sends the
   message when it cannot record the alert in the database. The new enum value
-  on `sysadmin_alerts` is a migration plus `tests/auditTables.ts` and
-  `audit-guards.sql`. A test forces a `P1001` and checks one alert for two
-  failing requests.
+  on `sysadmin_alerts` is a migration; it needs no change to `tests/auditTables.ts` or
+  `audit-guards.sql`, which check the enum's name, not its values. Tests:
+  each code alerts, other Prisma errors do not, and the hourly limit.
 - **Without traffic — `/health` every 12 h from GitHub Actions** (D3). A
   scheduled workflow in the private backups repository (`cron: '0 9,21 * * *'`,
   06:00 and 18:00 in Argentina): `curl` to `https://api.cliniplus.com.ar/health`,

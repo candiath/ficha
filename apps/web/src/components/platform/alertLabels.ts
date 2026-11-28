@@ -7,6 +7,7 @@ export const ALERT_KIND_LABELS: Record<SysadminAlertKind, string> = {
   AUDIT_GUARDS_FAILED: 'Chequeo de auditoría fallido',
   AUDIT_MAINTENANCE_FLAG_PRESENT: 'Marca de mantenimiento de auditoría presente',
   BLUE_GREEN_DISABLED: 'Deploys sin blue/green',
+  DATABASE_UNREACHABLE: 'Base de datos inalcanzable',
   OPERATOR_PASSWORD_RESET: 'Contraseña de operador reemplazada',
   TEST: 'Alerta de prueba',
 };

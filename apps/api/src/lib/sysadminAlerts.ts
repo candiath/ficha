@@ -50,6 +50,9 @@ const MESSAGES: Record<SysadminAlertKind, string> = {
   BLUE_GREEN_DISABLED:
     'La API arrancó con los deploys blue/green desactivados (DEPLOY_NO_BLUE_GREEN). ' +
     'Cada deploy corta el servicio unos segundos. Sacá la variable cuando vuelva a alcanzar la memoria.',
+  DATABASE_UNREACHABLE:
+    'La API no pudo conectarse a la base de datos al atender un pedido: los usuarios ven un error. ' +
+    'Revisá Neon y la URL de la base del servicio. No se repite por una hora.',
   OPERATOR_PASSWORD_RESET:
     'Se reemplazó la contraseña de un operador desde la terminal (reset:operator-password). ' +
     'Si no fuiste vos, alguien con acceso a la base de este entorno puede entrar como operador.',
