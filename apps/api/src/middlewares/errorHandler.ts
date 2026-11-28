@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
 import { ZodError } from 'zod';
+import { alertDatabaseUnreachable } from '../lib/databaseUnreachableAlert';
 
 // Códigos de error de Prisma que indican que la base de datos no está disponible.
 const DB_UNAVAILABLE_CODES = new Set([
@@ -59,6 +60,7 @@ export function errorHandler(
       DB_UNAVAILABLE_CODES.has(err.code))
   ) {
     console.error('[db] Base de datos no disponible:', (err as Error).message);
+    alertDatabaseUnreachable();
     res.status(503).json({ error: 'Base de datos no disponible' });
     return;
   }
