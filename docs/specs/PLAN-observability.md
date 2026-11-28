@@ -118,8 +118,9 @@ for each case:
   scheduled workflow in the private backups repository (`cron: '0 9,21 * * *'`,
   06:00 and 18:00 in Argentina): `curl` to `https://api.cliniplus.com.ar/health`,
   one retry after 60 s (a Neon cold start), and on failure a Telegram message
-  through the ops bot (Phase 0's, whose token is the only new secret there)
-  besides GitHub's own failure email. Private, because a public repository's
+  through the bot that already reports that repository's failed backups (no
+  new secret), besides GitHub's own failure email. `health-check.yml`, kept
+  alive by `backup.yml`. Private, because a public repository's
   logs are public and its scheduled workflows stop after 60 days without
   commits. GitHub may start a scheduled run some minutes late; at 12 h that
   does not matter.
